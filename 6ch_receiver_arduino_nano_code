@@ -1,0 +1,194 @@
+
+#include <SPI.h>
+#include <nRF24L01.h>
+#include <RF24.h>
+#include <Servo.h>
+
+// =================================
+// AEROTECHPROJECT - NANO RECEIVER
+// =================================
+
+// NRF24 PINS
+#define CE_PIN  9
+#define CSN_PIN 10
+
+// CHANNEL OUTPUT PINS
+#define CH1_PIN 2
+#define CH2_PIN 3
+#define CH3_PIN 4
+#define CH4_PIN 5
+#define CH5_PIN 6
+#define CH6_PIN 7
+
+// RADIO
+const uint64_t pipeIn = 0xE9E8F0F0E1LL;
+RF24 radio(CE_PIN, CSN_PIN);
+
+// DATA STRUCTURE
+struct Signal {
+  byte throttle;
+  byte pitch;
+  byte roll;
+  byte yaw;
+  byte aux1;
+  byte aux2;
+};
+
+Signal data;
+
+// SERVOS
+Servo ch1;
+Servo ch2;
+Servo ch3;
+Servo ch4;
+Servo ch5;
+Servo ch6;
+
+// FAILSAFE
+unsigned long lastReceiveTime = 0;
+const unsigned long FAILSAFE_TIME = 500;
+
+bool signalLost = true;
+
+// =================================
+// RESET DATA
+// =================================
+
+void ResetData() {
+  data.throttle = 5;
+  data.pitch = 127;
+  data.roll = 127;
+  data.yaw = 127;
+  data.aux1 = 127;
+  data.aux2 = 127;
+}
+
+// =================================
+// FAILSAFE
+// =================================
+
+void Failsafe() {
+  ch1.writeMicroseconds(1500);
+  ch2.writeMicroseconds(1500);
+  ch3.writeMicroseconds(1000);
+  ch4.writeMicroseconds(1500);
+  ch5.writeMicroseconds(1500);
+  ch6.writeMicroseconds(1500);
+}
+
+// =================================
+// SETUP
+// =================================
+
+void setup() {
+
+  Serial.begin(115200);
+
+  // NRF24
+  if (!radio.begin()) {
+    Serial.println("NRF24 ERROR!");
+    while (1);
+  }
+
+  radio.openReadingPipe(1, pipeIn);
+
+  radio.setAutoAck(false);
+  radio.setDataRate(RF24_250KBPS);
+  radio.setPALevel(RF24_PA_HIGH);
+  radio.setChannel(100);
+
+  radio.startListening();
+
+  // SERVO SETUP
+  ch1.attach(CH1_PIN);
+  ch2.attach(CH2_PIN);
+  ch3.attach(CH3_PIN);
+  ch4.attach(CH4_PIN);
+  ch5.attach(CH5_PIN);
+  ch6.attach(CH6_PIN);
+
+  ResetData();
+  Failsafe();
+
+  lastReceiveTime = millis();
+
+  Serial.println("============================");
+  Serial.println("AEROTECHPROJECT NANO RECEIVER");
+  Serial.println("============================");
+}
+
+// =================================
+// MAIN LOOP
+// =================================
+
+void loop() {
+
+  if (radio.available()) {
+
+    radio.read(&data, sizeof(Signal));
+
+    lastReceiveTime = millis();
+    signalLost = false;
+
+    // CH1 - PITCH
+    ch1.writeMicroseconds(
+      map(data.pitch, 0, 255, 1000, 2000)
+    );
+
+    // CH2 - ROLL
+    ch2.writeMicroseconds(
+      map(data.roll, 0, 255, 1000, 2000)
+    );
+
+    // CH3 - THROTTLE (ESC)
+    ch3.writeMicroseconds(
+      map(constrain(data.throttle, 5, 255),
+          5, 255, 1000, 2000)
+    );
+
+    // CH4 - YAW
+    ch4.writeMicroseconds(
+      map(data.yaw, 0, 255, 1000, 2000)
+    );
+
+    // CH5 - AUX1
+    ch5.writeMicroseconds(
+      map(data.aux1, 0, 255, 1000, 2000)
+    );
+
+    // CH6 - AUX2
+    ch6.writeMicroseconds(
+      map(data.aux2, 0, 255, 1000, 2000)
+    );
+
+    // SERIAL MONITOR
+    Serial.print("CH1: ");
+    Serial.print(data.pitch);
+
+    Serial.print(" | CH2: ");
+    Serial.print(data.roll);
+
+    Serial.print(" | CH3 THR: ");
+    Serial.print(data.throttle);
+
+    Serial.print(" | CH4: ");
+    Serial.print(data.yaw);
+
+    Serial.print(" | CH5: ");
+    Serial.print(data.aux1);
+
+    Serial.print(" | CH6: ");
+    Serial.println(data.aux2);
+  }
+
+  // FAILSAFE
+  if (millis() - lastReceiveTime > FAILSAFE_TIME) {
+
+    if (!signalLost) {
+      Serial.println("SIGNAL LOST!");
+      signalLost = true;
+    }
+
+    Failsafe();
+  }
+}
