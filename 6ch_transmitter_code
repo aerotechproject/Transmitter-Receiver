@@ -1,0 +1,176 @@
+#include <SPI.h>
+#include <nRF24L01.h>
+#include <RF24.h>
+
+// =================================
+// AEROTECHPROJECT - ESP32 TRANSMITTER
+// =================================
+
+// NRF24 PINS
+#define CE_PIN  4
+#define CSN_PIN 5
+
+// SPI PINS
+#define SCK_PIN  18
+#define MISO_PIN 19
+#define MOSI_PIN 23
+
+// JOYSTICK PINS
+#define THROTTLE_PIN 34
+#define YAW_PIN      35
+#define PITCH_PIN    33
+#define ROLL_PIN     32
+#define AUX1_PIN     27
+#define AUX2_PIN     26
+
+// RADIO
+const uint64_t pipeOut = 0xE9E8F0F0E1LL;
+RF24 radio(CE_PIN, CSN_PIN);
+
+// CHANNEL DATA
+struct Signal {
+  byte throttle;
+  byte pitch;
+  byte roll;
+  byte yaw;
+  byte aux1;
+  byte aux2;
+};
+
+Signal data;
+
+// =================================
+// CALIBRATION
+// =================================
+
+// ESP32 ADC range
+#define ADC_MIN 0
+#define ADC_MAX 4095
+
+// Direction: true = reverse
+#define THROTTLE_REVERSE true
+#define YAW_REVERSE      false
+#define PITCH_REVERSE    false
+#define ROLL_REVERSE     true
+#define AUX1_REVERSE     true
+#define AUX2_REVERSE     true
+
+// =================================
+// READ CHANNEL
+// =================================
+
+byte readChannel(int pin, bool reverse) {
+
+  int raw = analogRead(pin);
+
+  raw = constrain(raw, ADC_MIN, ADC_MAX);
+
+  int value = map(raw, ADC_MIN, ADC_MAX, 0, 255);
+
+  if (reverse) {
+    value = 255 - value;
+  }
+
+  return (byte)value;
+}
+
+// =================================
+// RESET DATA
+// =================================
+
+void ResetData() {
+
+  data.throttle = 12;
+  data.pitch = 127;
+  data.roll = 127;
+  data.yaw = 127;
+  data.aux1 = 127;
+  data.aux2 = 127;
+
+}
+
+// =================================
+// SETUP
+// =================================
+
+void setup() {
+
+  Serial.begin(115200);
+
+  analogReadResolution(12);
+
+  SPI.begin(SCK_PIN, MISO_PIN, MOSI_PIN, CSN_PIN);
+
+  if (!radio.begin()) {
+    Serial.println("NRF24 ERROR!");
+    while (1);
+  }
+
+  radio.openWritingPipe(pipeOut);
+
+  radio.setAutoAck(false);
+  radio.setDataRate(RF24_250KBPS);
+  radio.setPALevel(RF24_PA_HIGH);
+
+  radio.setChannel(100);
+
+  radio.stopListening();
+
+  ResetData();
+
+  Serial.println("================================");
+  Serial.println(" AEROTECHPROJECT TRANSMITTER");
+  Serial.println(" ESP32 + NRF24L01");
+  Serial.println("================================");
+
+}
+
+// =================================
+// MAIN LOOP
+// =================================
+
+void loop() {
+
+  // READ ALL CHANNELS
+
+  data.throttle = map(readChannel(THROTTLE_PIN, THROTTLE_REVERSE), 27, 240, 5, 255);
+data.throttle = constrain(data.throttle, 5, 255);
+
+  data.yaw = readChannel(YAW_PIN, YAW_REVERSE);
+
+  data.pitch = readChannel(PITCH_PIN, PITCH_REVERSE);
+
+  data.roll = readChannel(ROLL_PIN, ROLL_REVERSE); 
+
+
+  data.aux1 = readChannel(AUX1_PIN, AUX1_REVERSE);
+
+  data.aux2 = readChannel(AUX2_PIN, AUX2_REVERSE);
+
+  // SEND DATA
+
+  radio.write(&data, sizeof(Signal));
+
+  // SERIAL MONITOR
+
+  Serial.print("THR: ");
+  Serial.print(data.throttle);
+
+  Serial.print(" | YAW: ");
+  Serial.print(data.yaw);
+
+  Serial.print(" | PIT: ");
+  Serial.print(data.pitch);
+
+  Serial.print(" | ROL: ");
+  Serial.print(data.roll);
+
+  Serial.print(" | AUX1: ");
+  Serial.print(data.aux1);
+
+  Serial.print(" | AUX2: ");
+  Serial.println(data.aux2);
+
+  delay(20);
+
+}
