@@ -1,0 +1,210 @@
+
+#include <SPI.h>
+#include <nRF24L01.h>
+#include <RF24.h>
+#include <ESP32Servo.h>
+
+// =================================
+// AEROTECHPROJECT - ESP32 RECEIVER
+// =================================
+
+// NRF24 PINS
+#define CE_PIN  4
+#define CSN_PIN 5
+
+// SPI PINS
+#define SCK_PIN  18
+#define MISO_PIN 19
+#define MOSI_PIN 23
+
+// SERVO / ESC CHANNEL PINS
+#define CH1_PIN 13
+#define CH2_PIN 14
+#define CH3_PIN 27
+#define CH4_PIN 26
+#define CH5_PIN 25
+#define CH6_PIN 33
+
+// RADIO
+const uint64_t pipeIn = 0xE9E8F0F0E1LL;
+RF24 radio(CE_PIN, CSN_PIN);
+
+// CHANNEL DATA
+struct Signal {
+  byte throttle;
+  byte pitch;
+  byte roll;
+  byte yaw;
+  byte aux1;
+  byte aux2;
+};
+
+Signal data;
+
+// SERVOS
+Servo ch1;
+Servo ch2;
+Servo ch3;
+Servo ch4;
+Servo ch5;
+Servo ch6;
+
+// FAILSAFE
+unsigned long lastReceiveTime = 0;
+const unsigned long FAILSAFE_TIME = 500;
+
+bool signalLost = true;
+
+// =================================
+// RESET DATA
+// =================================
+
+void ResetData() {
+  data.throttle = 5;
+  data.pitch = 127;
+  data.roll = 127;
+  data.yaw = 127;
+  data.aux1 = 127;
+  data.aux2 = 127;
+}
+
+// =================================
+// CONVERT CHANNEL
+// =================================
+
+int channelToPWM(byte value) {
+  value = constrain(value, 0, 255);
+  return map(value, 0, 255, 1000, 2000);
+}
+
+// =================================
+// FAILSAFE
+// =================================
+
+void Failsafe() {
+
+  ch1.writeMicroseconds(1500);
+  ch2.writeMicroseconds(1500);
+
+  // CH3 = THROTTLE
+  ch3.writeMicroseconds(1000);
+
+  ch4.writeMicroseconds(1500);
+  ch5.writeMicroseconds(1500);
+  ch6.writeMicroseconds(1500);
+}
+
+// =================================
+// SETUP
+// =================================
+
+void setup() {
+
+  Serial.begin(115200);
+
+  // NRF24 SPI
+  SPI.begin(SCK_PIN, MISO_PIN, MOSI_PIN, CSN_PIN);
+
+  if (!radio.begin()) {
+    Serial.println("NRF24 ERROR!");
+    while (1);
+  }
+
+  radio.openReadingPipe(1, pipeIn);
+
+  radio.setAutoAck(false);
+  radio.setDataRate(RF24_250KBPS);
+  radio.setPALevel(RF24_PA_HIGH);
+  radio.setChannel(100);
+
+  radio.startListening();
+
+  // SERVO SETUP
+  ch1.setPeriodHertz(50);
+  ch2.setPeriodHertz(50);
+  ch3.setPeriodHertz(50);
+  ch4.setPeriodHertz(50);
+  ch5.setPeriodHertz(50);
+  ch6.setPeriodHertz(50);
+
+  ch1.attach(CH1_PIN, 1000, 2000);
+  ch2.attach(CH2_PIN, 1000, 2000);
+  ch3.attach(CH3_PIN, 1000, 2000);
+  ch4.attach(CH4_PIN, 1000, 2000);
+  ch5.attach(CH5_PIN, 1000, 2000);
+  ch6.attach(CH6_PIN, 1000, 2000);
+
+  ResetData();
+  Failsafe();
+
+  lastReceiveTime = millis();
+
+  Serial.println("==============================");
+  Serial.println(" AEROTECHPROJECT RECEIVER");
+  Serial.println(" ESP32 + NRF24L01");
+  Serial.println("==============================");
+}
+
+// =================================
+// MAIN LOOP
+// =================================
+
+void loop() {
+
+  // RECEIVE DATA
+  if (radio.available()) {
+
+    radio.read(&data, sizeof(Signal));
+
+    lastReceiveTime = millis();
+    signalLost = false;
+
+    // CHANNEL OUTPUTS
+
+    ch1.writeMicroseconds(channelToPWM(data.pitch));
+
+    ch2.writeMicroseconds(channelToPWM(data.roll));
+
+    // CHANNEL 3 = THROTTLE
+    ch3.writeMicroseconds(
+      map(constrain(data.throttle, 5, 255),
+          5, 255, 1000, 2000)
+    );
+
+    ch4.writeMicroseconds(channelToPWM(data.yaw));
+
+    ch5.writeMicroseconds(channelToPWM(data.aux1));
+
+    ch6.writeMicroseconds(channelToPWM(data.aux2));
+
+    // SERIAL MONITOR
+    Serial.print("CH1: ");
+    Serial.print(data.pitch);
+
+    Serial.print(" | CH2: ");
+    Serial.print(data.roll);
+
+    Serial.print(" | CH3 THROTTLE: ");
+    Serial.print(data.throttle);
+
+    Serial.print(" | CH4: ");
+    Serial.print(data.yaw);
+
+    Serial.print(" | CH5: ");
+    Serial.print(data.aux1);
+
+    Serial.print(" | CH6: ");
+    Serial.println(data.aux2);
+  }
+
+  // SIGNAL LOSS CHECK
+  if (millis() - lastReceiveTime > FAILSAFE_TIME) {
+
+    if (!signalLost) {
+      Serial.println("WARNING: SIGNAL LOST!");
+      signalLost = true;
+    }
+
+    Failsafe();
+  }
+}
